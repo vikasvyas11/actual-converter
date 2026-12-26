@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Convert HEIC photos and videos privately in your browser with actual converter.">
+  <meta name="description" content="Convert images, videos, audio, and HEIC photos privately at native speed in your browser with actual converter.">
   <title>actual converter — files, made usable</title>
 </head>
 <body>
   <div class="ann">
-    <span>ON-DEVICE MEDIA CONVERSION · ZERO UPLOADS · OPEN SOURCE</span>
+    <span>MULTI-CORE ON-DEVICE CONVERSION · ZERO UPLOADS · OPEN SOURCE</span>
     <a href="https://github.com/vikasvyas11/actual-converter/releases">Windows app ↗</a>
   </div>
 
@@ -28,9 +28,9 @@
 
   <main>
     <div class="hero-head">
-      <p class="eyebrow">LOCAL · YOUR DEVICE · PRIVATE</p>
+      <p class="eyebrow">LOCAL · MULTI-CORE · ZERO UPLOADS</p>
       <h1>Make it a format<br>you can <em>actually use.</em></h1>
-      <p class="intro">iPhone photos, everyday images, and video clips. Convert them right here in your browser with zero uploads.</p>
+      <p class="intro">HEIC photos, images, videos, audio, and PDFs. Drag files, drop folders, or paste with Ctrl+V — converted in parallel right in your browser.</p>
     </div>
 
     <section class="desk">
@@ -43,45 +43,70 @@
               <span class="cards__arrow" aria-hidden="true">→</span>
               <i>JPG</i>
             </span>
-            <strong>Drop your files here</strong>
-            <span class="drop__sub">OR CLICK TO BROWSE · UP TO 10 FILES</span>
+            <strong>Drop files or folders anywhere</strong>
+            <span class="drop__sub">CLICK TO BROWSE · CTRL+V TO PASTE · UP TO 50 FILES</span>
           </button>
         </div>
         <input id="files" type="file" multiple hidden>
 
         <div class="queue-head">
           <h2>YOUR FILES <span id="count">0</span></h2>
-          <button id="clear" class="quiet" type="button">CLEAR ALL</button>
+          <div class="queue-actions">
+            <button id="zip" class="zip-btn" type="button" hidden>DOWNLOAD ALL (.ZIP)</button>
+            <button id="clear" class="quiet" type="button">CLEAR ALL</button>
+          </div>
         </div>
         <ul id="queue"></ul>
-        <p id="empty">A fresh start. Add a file to begin.</p>
+        <p id="empty">A fresh start. Add files, drop a folder, or press Ctrl+V.</p>
       </div>
 
       <aside class="desk__side">
         <p class="side-eyebrow">OUTPUT</p>
         <h2>Make it yours</h2>
+
+        <div class="mode-tabs" role="group" aria-label="Output category">
+          <button class="mode-tab is-active" type="button" data-mode="image" aria-pressed="true">IMAGE</button>
+          <button class="mode-tab" type="button" data-mode="video" aria-pressed="false">VIDEO</button>
+          <button class="mode-tab" type="button" data-mode="audio" aria-pressed="false">AUDIO</button>
+        </div>
+        <div class="mode-ramp" aria-hidden="true"></div>
+
         <label>Convert to
-          <select id="format">
-            <optgroup label="Image">
-              <option value="jpg">JPG image</option>
-              <option value="png">PNG image</option>
-              <option value="webp">WebP image</option>
-            </optgroup>
-            <optgroup label="Video">
-              <option value="mp4">MP4 video</option>
-              <option value="webm">WebM video</option>
-              <option value="gif">Animated GIF</option>
-            </optgroup>
-          </select>
+          <select id="format"></select>
         </label>
-        <label>Quality
+
+        <label>Quality / speed
           <select id="quality">
-            <option value="0.85">Balanced</option>
-            <option value="0.95">High quality</option>
-            <option value="0.7">Smaller file</option>
+            <option value="turbo">Turbo (fastest)</option>
+            <option value="balanced" selected>Balanced</option>
+            <option value="high">High quality</option>
+            <option value="smaller">Smaller file</option>
           </select>
         </label>
-        <p id="hint">Images use the first frame. JPG uses a white background.</p>
+
+        <div class="xform-row">
+          <label>Resize
+            <select id="resize">
+              <option value="original">Original</option>
+              <option value="3840">4K (3840)</option>
+              <option value="1920">1080p</option>
+              <option value="1280">1280 px</option>
+              <option value="720">720 px</option>
+              <option value="50%">50%</option>
+            </select>
+          </label>
+          <label>Rotate
+            <select id="rotate">
+              <option value="none">None</option>
+              <option value="90">90° CW</option>
+              <option value="180">180°</option>
+              <option value="270">90° CCW</option>
+              <option value="flip_h">Flip H</option>
+            </select>
+          </label>
+        </div>
+
+        <p id="hint">Multi-core worker pool. Videos use a fast native frame grab.</p>
         <button id="convert" class="primary" type="button" disabled>CONVERT FILES →</button>
         <p id="status" role="status" aria-live="polite">Ready when you are.</p>
       </aside>
@@ -89,25 +114,25 @@
 
     <div class="details">
       <article>
-        <span class="detail-idx">01 / PRIVACY</span>
-        <h2>Private by design</h2>
-        <p>Your media stays in this tab. Conversion uses your device’s memory. Clear the queue or close the tab to release it.</p>
+        <span class="detail-idx">01 / SPEED</span>
+        <h2>Parallel &amp; instant</h2>
+        <p>Images convert simultaneously across up to 8 Web Workers. Video-to-image, audio-to-WAV, BMP, ICO, PDF, and ZIP run natively with zero engine download.</p>
       </article>
       <article>
         <span class="detail-idx">02 / LIMITS</span>
-        <h2>A little room to work</h2>
-        <p>20 MB per image · 100 MB per video<br>10 files · 200 MB per batch<br>Images up to 40 megapixels.</p>
+        <h2>Room for real batches</h2>
+        <p>50 MB per image · 250 MB per video/audio<br>50 files · 500 MB per batch<br>Images up to 64 megapixels · 1-click ZIP.</p>
       </article>
       <article>
         <span class="detail-idx">03 / FORMATS</span>
-        <h2>Built for everyday files</h2>
-        <p>HEIC, JPG, PNG, WebP and GIF images. MP4, MOV, WebM, MKV and AVI videos. Codec support varies.</p>
+        <h2>Images, video &amp; audio</h2>
+        <p>JPG, PNG, WebP, AVIF, BMP, ICO, PDF, HEIC. MP4, WebM, MOV, MKV, GIF. WAV, MP3, M4A, OGG, OPUS, FLAC. Stream copy for instant remuxing.</p>
       </article>
     </div>
 
     <details>
       <summary>What happens when I convert a file?</summary>
-      <p>The site downloads conversion libraries from jsDelivr, then processes your files locally. That provider receives normal connection information, such as your IP address, but your media is never uploaded. Video tools download about 32 MB on first use. Keep this tab open until conversion finishes. Video conversion can be slow on phones. Metadata and animation may be lost when saving still images.</p>
+      <p>Your media never leaves this browser tab. Images, video frame grabs, WAV audio, BMP, ICO, PDF, and ZIP packaging run natively inside your browser with zero external downloads. Advanced video/audio codecs load FFmpeg WASM once from jsDelivr (~32 MB) and keep it warm across your session for fast repeat conversions.</p>
     </details>
   </main>
 

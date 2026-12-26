@@ -18,6 +18,9 @@ call :engine magick ImageMagick.ImageMagick
 if errorlevel 1 goto failed
 call :engine ffmpeg Gyan.FFmpeg
 if errorlevel 1 goto failed
+echo Installing optional Pillow fast image engine...
+py -3 -m pip install --quiet --upgrade pillow >nul 2>&1
+if errorlevel 1 python -m pip install --quiet --upgrade pillow >nul 2>&1
 echo Ready. Double-click actual converter.cmd to open the app.
 pause
 exit /b 0

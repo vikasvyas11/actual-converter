@@ -11,7 +11,10 @@ import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from converter import Cancelled, IMAGE_INPUTS, VIDEO_INPUTS, IMAGES, VIDEOS, LOSSY, convert, extension
+from converter import (
+    ALL_INPUTS, AUDIOS, IMAGES, LOSSY, PRESETS, RESIZES, ROTATIONS, VIDEOS,
+    Cancelled, convert, extension, hw_summary, recommended_workers,
+)
 
 PAPER, SURFACE, SUBTLE = "#ffffff", "#fafaf9", "#f4f4f1"
 INK, MUTED, LINE = "#000000", "#72726d", "#d9d9d5"
@@ -20,6 +23,7 @@ SPARKS = ("#ff8705", "#ff8df2", "#6385ff", "#37d7fa", "#fba647", "#fca6f3", "#92
 BRICK_TINTS = ("#e2e0d9", "#fba647", "#fca6f3", "#92aeff", "#96e7f9")
 PASTEL_BANDS = ("#fbd8b0", "#fbd0d0", "#fbcce1", "#f1cde9", "#e2cff1", "#d0d0f6", "#c6d5fa", "#c4defa", "#c2e7f9", "#c0f0f9")
 FONT, MONO = "Segoe UI", "Consolas"
+MODES = ("image", "video", "audio")
 
 # 8x8 pixel swap-arrows glyph (⇄)
 SWAP_CELLS = (
@@ -32,6 +36,14 @@ SWAP_CELLS = (
 )
 
 
+def fmt_bytes(size):
+    if size < 1024:
+        return f"{size} B"
+    if size < 1024 * 1024:
+        return f"{size / 1024:.0f} KB"
+    return f"{size / (1024 * 1024):.1f} MB"
+
+
 def label(parent, text, size=10, fg=INK, bg=None, font_family=FONT, weight="normal", **kw):
     return tk.Label(parent, text=text, fg=fg, bg=bg or parent["bg"],
                     font=(font_family, size, weight), bd=0, **kw)
@@ -39,6 +51,8 @@ def label(parent, text, size=10, fg=INK, bg=None, font_family=FONT, weight="norm
 
 def button(parent, text, command, bg=SUBTLE, fg=INK, border=LINE, mono=False, **kw):
     dark = bg == INK
+    px = kw.pop("padx", 10)
+    py = kw.pop("pady", 5)
     return tk.Button(
         parent, text=text, command=command, bg=bg, fg=fg,
         activebackground="#262624" if dark else "#eaeae5",
@@ -47,7 +61,7 @@ def button(parent, text, command, bg=SUBTLE, fg=INK, border=LINE, mono=False, **
         relief="flat", overrelief="flat", bd=0,
         highlightthickness=1, highlightbackground=border if not dark else INK, highlightcolor=SPECTRUM[2],
         cursor="hand2", font=(MONO if mono else FONT, 9 if mono else 10, "bold"),
-        padx=12, pady=6, **kw,
+        padx=px, pady=py, **kw,
     )
 
 
@@ -94,10 +108,9 @@ def accept_drops(root, add):
 class Desk:
     def __init__(self, root):
         self.root = root
-        # Fit the desk on compact laptop displays while respecting the Windows DPI setting.
         self.scale = min(float(root.tk.call("tk", "scaling")) * .75,
-                         (root.winfo_screenwidth()-40)/900, (root.winfo_screenheight()-90)/660)
-        root.tk.call("tk", "scaling", self.scale * 4/3)
+                         (root.winfo_screenwidth() - 40) / 960, (root.winfo_screenheight() - 90) / 700)
+        root.tk.call("tk", "scaling", self.scale * 4 / 3)
         px = lambda value: round(value * self.scale)
         self.px = px
         self.jobs = {}
@@ -106,7 +119,9 @@ class Desk:
         self.closing = False
         self.directory = None
         self.last = None
-        self.motion = False
+        self.current_mode = "image"
+        self.strip_var = tk.BooleanVar(value=False)
+        self.hw_var = tk.BooleanVar(value=True)
         self._logo_sparks = []
         self._logo_pointer = None
         self._logo_after = None
@@ -120,22 +135,22 @@ class Desk:
         root.title("actual converter")
         root.iconbitmap(str(Path(__file__).with_name("actual.ico")))
         root.configure(bg=PAPER)
-        width = min(px(990), root.winfo_screenwidth()-40)
-        height = min(px(680), root.winfo_screenheight()-90)
-        x = max(0, (root.winfo_screenwidth()-width)//2)
-        y = max(0, (root.winfo_screenheight()-height-60)//2)
+        width = min(px(1060), root.winfo_screenwidth() - 40)
+        height = min(px(720), root.winfo_screenheight() - 90)
+        x = max(0, (root.winfo_screenwidth() - width) // 2)
+        y = max(0, (root.winfo_screenheight() - height - 60) // 2)
         root.geometry(f"{width}x{height}+{x}+{y}")
-        root.minsize(px(760), px(610))
+        root.minsize(px(800), px(640))
         root.columnconfigure(0, weight=1)
         root.rowconfigure(2, weight=1)
 
         style = ttk.Style(root)
         style.theme_use("clam")
         style.configure("Treeview", background=PAPER, fieldbackground=PAPER, foreground=INK,
-                        borderwidth=0, rowheight=px(32), font=(FONT, 10))
+                        borderwidth=0, rowheight=px(30), font=(FONT, 9))
         style.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
         style.map("Treeview", background=[("selected", "#edf1ff")], foreground=[("selected", INK)])
-        style.configure("TCombobox", padding=6, fieldbackground=PAPER, bordercolor=LINE, arrowsize=14)
+        style.configure("TCombobox", padding=5, fieldbackground=PAPER, bordercolor=LINE, arrowsize=13)
         style.map("TCombobox", fieldbackground=[("readonly", PAPER)])
 
         header = tk.Frame(root, bg=PAPER, padx=24, pady=8)
@@ -147,20 +162,23 @@ class Desk:
         self.logo_canvas.bind("<Leave>", self._on_logo_leave)
         self._draw_logo()
 
-        tk.Label(header, text="WINDOWS  ·  V1.0", bg=INK, fg=PAPER,
+        tk.Label(header, text="WINDOWS  ·  TURBO", bg=INK, fg=PAPER,
                  font=(MONO, 9, "bold"), padx=9, pady=4).pack(side="right")
+        self.engine_badge = tk.Label(header, text=f"{os.cpu_count() or 4} CORES", bg=SUBTLE, fg=MUTED,
+                                     font=(MONO, 8, "bold"), padx=8, pady=4)
+        self.engine_badge.pack(side="right", padx=(0, 8))
         tk.Frame(root, bg=LINE, height=1).grid(row=1, column=0, sticky="ew")
 
-        body = tk.Frame(root, bg=PAPER, padx=24, pady=14)
+        body = tk.Frame(root, bg=PAPER, padx=24, pady=12)
         body.grid(row=2, column=0, sticky="nsew")
         body.columnconfigure(0, weight=1)
         body.rowconfigure(1, weight=1)
 
         top_row = tk.Frame(body, bg=PAPER)
-        top_row.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 12))
-        tk.Label(top_row, text="Conversion desk", font=("Georgia", 26), bg=PAPER, fg=INK).pack(side="left")
-        tk.Label(top_row, text="LOCAL · OFFLINE · ZERO UPLOADS", font=(MONO, 8, "bold"),
-                 bg=SUBTLE, fg=MUTED, padx=8, pady=4).pack(side="right", pady=6)
+        top_row.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 10))
+        tk.Label(top_row, text="Conversion desk", font=("Georgia", 25), bg=PAPER, fg=INK).pack(side="left")
+        tk.Label(top_row, text="IMAGE · VIDEO · AUDIO · FOLDERS · OFFLINE", font=(MONO, 8, "bold"),
+                 bg=SUBTLE, fg=MUTED, padx=8, pady=4).pack(side="right", pady=5)
 
         left = tk.Frame(body, bg=PAPER)
         left.grid(row=1, column=0, sticky="nsew", padx=(0, 14))
@@ -168,7 +186,7 @@ class Desk:
         left.rowconfigure(0, weight=3)
         left.rowconfigure(1, weight=2)
 
-        self.hero = tk.Canvas(left, bg=SURFACE, height=px(180), width=px(280),
+        self.hero = tk.Canvas(left, bg=SURFACE, height=px(176), width=px(280),
                               highlightthickness=1, highlightbackground=LINE, cursor="hand2")
         self.hero.grid(row=0, column=0, sticky="nsew", pady=(0, 12))
         self.hero.bind("<Configure>", self.draw_hero)
@@ -189,10 +207,12 @@ class Desk:
         self.clear.pack(side="right")
         rows = tk.Frame(box, bg=PAPER)
         rows.grid(row=1, column=0, sticky="nsew", pady=(6, 0))
-        self.tree = ttk.Treeview(rows, columns=("type", "name", "status"), show="tree", height=2, selectmode="extended")
+        self.tree = ttk.Treeview(rows, columns=("type", "name", "size", "status"), show="tree", height=3, selectmode="extended")
         self.tree.column("#0", width=0, stretch=False)
-        for name, col_width in (("type", 54), ("name", 90), ("status", 92)):
-            self.tree.column(name, width=col_width, minwidth=25, stretch=name == "name")
+        self.tree.column("type", width=px(52), minwidth=36, stretch=False)
+        self.tree.column("name", width=px(160), minwidth=60, stretch=True)
+        self.tree.column("size", width=px(120), minwidth=64, stretch=False)
+        self.tree.column("status", width=px(90), minwidth=56, stretch=False)
         scroll = ttk.Scrollbar(rows, orient="vertical", command=self.tree.yview)
 
         def scroll_range(first, last):
@@ -204,27 +224,28 @@ class Desk:
 
         self.tree.configure(yscrollcommand=scroll_range)
         self.tree.pack(fill="both", expand=True)
-        self.empty = label(rows, "Your files will appear here.", fg=MUTED)
+        self.empty = label(rows, "Drop files or folders here — images, videos, or audio.", fg=MUTED)
         self.tree.bind("<Double-1>", self.inspect_row)
         self.tree.bind("<Return>", self.inspect_row)
         self.tree.bind("<Delete>", lambda e: self.remove(self.tree.selection()))
 
-        settings = tk.Frame(body, bg=SURFACE, width=px(286), highlightbackground=LINE, highlightthickness=1)
+        settings = tk.Frame(body, bg=SURFACE, width=px(304), highlightbackground=LINE, highlightthickness=1)
         settings.grid(row=1, column=1, sticky="nsew")
         settings.grid_propagate(False)
         settings.columnconfigure(0, weight=1)
         settings.rowconfigure(0, weight=1)
-        fields = tk.Frame(settings, bg=SURFACE, padx=16, pady=14)
+        fields = tk.Frame(settings, bg=SURFACE, padx=16, pady=12)
         fields.grid(sticky="nsew")
         label(fields, "OUTPUT", 8, fg=MUTED, font_family=MONO, weight="bold").pack(anchor="w")
-        tk.Label(fields, text="Output settings", bg=SURFACE, fg=INK, font=("Georgia", 17)).pack(anchor="w", pady=(2, 10))
+        tk.Label(fields, text="Output settings", bg=SURFACE, fg=INK, font=("Georgia", 17)).pack(anchor="w", pady=(1, 8))
+
         modes = tk.Frame(fields, bg=LINE, padx=1, pady=1)
         modes.pack(fill="x")
-        self.tabs = []
-        for val, name in enumerate(("IMAGE", "VIDEO")):
-            tab = button(modes, name, lambda v=val: self.mode(bool(v)), mono=True)
+        self.tabs = {}
+        for m in MODES:
+            tab = button(modes, m.upper(), lambda val=m: self.mode(val), mono=True, padx=6)
             tab.pack(side="left", fill="x", expand=True)
-            self.tabs.append(tab)
+            self.tabs[m] = tab
         ramp = tk.Canvas(fields, bg=SURFACE, height=2, highlightthickness=0)
         ramp.pack(fill="x", pady=(0, 2))
         ramp.bind("<Configure>", lambda e, c=ramp: self._draw_ramp(c, e.width, e.height))
@@ -233,18 +254,47 @@ class Desk:
         self.preset = self.combo(fields, "PRESET")
         self.fmt.bind("<<ComboboxSelected>>", lambda e: self.presets())
         self.preset.bind("<<ComboboxSelected>>", lambda e: self.hint())
-        label(fields, "SAVE TO", 9, font_family=MONO, weight="bold").pack(anchor="w", pady=(10, 3))
+
+        xform = tk.Frame(fields, bg=SURFACE)
+        xform.pack(fill="x", pady=(8, 0))
+        xform.columnconfigure(0, weight=1)
+        xform.columnconfigure(1, weight=1)
+        left_xf = tk.Frame(xform, bg=SURFACE)
+        left_xf.grid(row=0, column=0, sticky="ew", padx=(0, 5))
+        label(left_xf, "RESIZE", 8, font_family=MONO, weight="bold").pack(anchor="w", pady=(0, 2))
+        self.resize = ttk.Combobox(left_xf, state="readonly", values=list(RESIZES.keys()), font=(FONT, 9), width=11)
+        self.resize.set("Original")
+        self.resize.pack(fill="x")
+        right_xf = tk.Frame(xform, bg=SURFACE)
+        right_xf.grid(row=0, column=1, sticky="ew", padx=(5, 0))
+        label(right_xf, "ROTATE", 8, font_family=MONO, weight="bold").pack(anchor="w", pady=(0, 2))
+        self.rotate = ttk.Combobox(right_xf, state="readonly", values=list(ROTATIONS.keys()), font=(FONT, 9), width=10)
+        self.rotate.set("None")
+        self.rotate.pack(fill="x")
+
+        opts = tk.Frame(fields, bg=SURFACE)
+        opts.pack(fill="x", pady=(8, 0))
+        self.strip_chk = tk.Checkbutton(opts, text="Strip metadata", variable=self.strip_var,
+                                        bg=SURFACE, fg=INK, activebackground=SURFACE, selectcolor=PAPER,
+                                        font=(FONT, 9), bd=0, highlightthickness=0, cursor="hand2")
+        self.strip_chk.pack(side="left")
+        self.hw_chk = tk.Checkbutton(opts, text="GPU accel", variable=self.hw_var,
+                                     bg=SURFACE, fg=INK, activebackground=SURFACE, selectcolor=PAPER,
+                                     font=(FONT, 9), bd=0, highlightthickness=0, cursor="hand2")
+        self.hw_chk.pack(side="right")
+
+        label(fields, "SAVE TO", 8, font_family=MONO, weight="bold").pack(anchor="w", pady=(8, 2))
         dest = tk.Frame(fields, bg=SURFACE)
         dest.pack(fill="x")
-        self.change = button(dest, "CHANGE", self.choose_folder, bg=PAPER, mono=True)
+        self.change = button(dest, "CHANGE", self.choose_folder, bg=PAPER, mono=True, pady=4)
         self.change.pack(side="right")
-        self.folder_name = label(dest, "Next to original", fg=MUTED, anchor="w")
+        self.folder_name = label(dest, "Next to original", 9, fg=MUTED, anchor="w")
         self.folder_name.pack(side="left", fill="x", expand=True)
-        self.reset = button(fields, "Use original folder", lambda: self.set_folder(None), bg=PAPER)
-        self.note = label(fields, "", 9, fg=MUTED, justify="left", wraplength=px(240))
-        self.note.pack(anchor="w", pady=(10, 0))
+        self.reset = button(fields, "Use original folder", lambda: self.set_folder(None), bg=PAPER, pady=3)
+        self.note = label(fields, "", 8, fg=MUTED, justify="left", wraplength=px(266))
+        self.note.pack(anchor="w", pady=(7, 0))
         self.action = button(settings, "CONVERT FILES  →", self.start, bg=INK, fg=PAPER, mono=True)
-        self.action.grid(row=1, column=0, sticky="ew", padx=16, pady=(3, 14), ipady=4)
+        self.action.grid(row=1, column=0, sticky="ew", padx=16, pady=(3, 12), ipady=4)
 
         tk.Frame(root, bg=LINE, height=1).grid(row=3, column=0, sticky="ew")
         footer = tk.Frame(root, bg=SUBTLE, padx=24, pady=6)
@@ -254,16 +304,35 @@ class Desk:
         self.status = label(footer, "Ready", 9, font_family=MONO, anchor="w")
         self.status.pack(side="left", padx=8, fill="x", expand=True)
         self.reveal = button(footer, "SHOW OUTPUT", self.show_output, bg=PAPER, mono=True)
-        self.mode(False)
+        self.mode("image")
         self.refresh()
         root.bind("<Control-o>", lambda e: self.browse())
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.update_idletasks()
         accept_drops(root, self.add)
+        # Probe Pillow/GPU asynchronously so window opens instantaneously.
+        root.after(120, self._start_probe)
+
+    def _start_probe(self):
+        def run_probe():
+            text = hw_summary()
+            if not self.closing:
+                try:
+                    self.root.after(0, lambda t=text: self._set_badge(t))
+                except tk.TclError:
+                    pass
+        threading.Thread(target=run_probe, daemon=True).start()
+
+    def _set_badge(self, text):
+        if not self.closing:
+            try:
+                self.engine_badge.configure(text=text)
+            except tk.TclError:
+                pass
 
     @staticmethod
     def combo(parent, title):
-        label(parent, title, 9, font_family=MONO, weight="bold").pack(anchor="w", pady=(10, 3))
+        label(parent, title, 8, font_family=MONO, weight="bold").pack(anchor="w", pady=(8, 2))
         combo = ttk.Combobox(parent, state="readonly", font=(FONT, 10), width=16)
         combo.pack(fill="x")
         return combo
@@ -393,19 +462,17 @@ class Desk:
         cw = max(48, round(60 * factor))
         ch = max(26, round(32 * factor))
         gap = max(14, round(18 * factor))
-        # HEIC badge (white, sharp border)
         c.create_rectangle(cx - gap - cw, cards_y - ch / 2, cx - gap, cards_y + ch / 2,
                            fill=PAPER, outline=INK, width=1, tags="plate")
         c.create_text(cx - gap - cw / 2, cards_y, text="HEIC", fill=INK,
                       font=(MONO, max(9, round(10 * factor)), "bold"), tags="plate")
         c.create_text(cx, cards_y, text="→", fill=INK, font=(MONO, max(10, round(12 * factor))), tags="plate")
-        # JPG badge (black, crisp paper text)
         c.create_rectangle(cx + gap, cards_y - ch / 2, cx + gap + cw, cards_y + ch / 2,
                            fill=INK, outline=INK, width=1, tags="plate")
         c.create_text(cx + gap + cw / 2, cards_y, text="JPG", fill=PAPER,
                       font=(MONO, max(9, round(10 * factor)), "bold"), tags="plate")
 
-        c.create_text(cx, title_y, text="Drop images or videos here", fill=INK,
+        c.create_text(cx, title_y, text="Drop files or folders here", fill=INK,
                       font=("Georgia", max(13, round(16 * factor))), tags="plate")
         c.create_window(cx, button_y, window=self.browse_button, tags="plate")
         self._draw_hero_trail()
@@ -457,45 +524,62 @@ class Desk:
         if self._hero_cells:
             self._hero_after = self.root.after(60, self._tick_hero)
 
-    def mode(self, motion):
-        self.motion = motion
-        for i, tab in enumerate(self.tabs):
-            active = bool(i) == motion
+    def mode(self, target):
+        if isinstance(target, bool):
+            target = "video" if target else "image"
+        self.current_mode = target
+        for name, tab in self.tabs.items():
+            active = name == target
             tab.configure(bg=INK if active else SUBTLE, fg=PAPER if active else MUTED,
                           highlightbackground=INK if active else LINE)
-        options = VIDEOS if motion else IMAGES
+        options = {"image": IMAGES, "video": VIDEOS, "audio": AUDIOS}[target]
         self.fmt.configure(values=options)
         self.fmt.set(options[0])
+        is_audio = target == "audio"
+        self.resize.configure(state="disabled" if is_audio else "readonly")
+        self.rotate.configure(state="disabled" if is_audio else "readonly")
+        self.hw_chk.configure(state="normal" if target == "video" else "disabled")
         self.presets()
 
     def presets(self):
         fmt = self.fmt.get()
-        adjustable = fmt != "GIF" if self.motion else fmt in LOSSY
-        options = ["Balanced", "High quality", "Smaller file"] if adjustable else ["Standard"]
-        if self.motion and fmt != "GIF":
-            options.append("Copy streams")
-        self.preset.configure(values=options, state="readonly" if adjustable else "disabled")
+        if self.current_mode == "image":
+            adjustable = fmt in LOSSY or fmt in {"PNG", "TIFF"}
+            options = list(PRESETS) if adjustable else ["Standard"]
+        elif self.current_mode == "video":
+            adjustable = fmt != "GIF"
+            options = [*PRESETS, "Copy streams"] if adjustable else ["Turbo", "Balanced"]
+        else:
+            adjustable = fmt not in {"WAV", "AIFF"}
+            options = [*PRESETS, "Copy streams"] if adjustable else ["Standard", "Copy streams"]
+        self.preset.configure(values=options, state="readonly" if len(options) > 1 else "disabled")
         if self.preset.get() not in options:
-            self.preset.set(options[0])
+            self.preset.set("Balanced" if "Balanced" in options else options[0])
         self.hint()
 
     def hint(self):
-        if not self.motion:
-            msg = "Videos and animations use the first frame."
-        elif self.preset.get() == "Copy streams":
-            msg = "Copies compatible tracks at their original quality."
-        elif self.fmt.get() == "GIF":
-            msg = "Looping animation · 12 fps · up to 720 px wide."
+        preset = self.preset.get()
+        fmt = self.fmt.get()
+        if preset == "Copy streams":
+            msg = "Instant remux — zero re-encoding, original quality."
+        elif self.current_mode == "audio":
+            msg = "Extracts audio from video or converts audio files."
+        elif self.current_mode == "image":
+            msg = "Native C multi-core engine. Videos use first frame."
+        elif fmt == "GIF":
+            msg = "Fast looping animation · 12 fps · up to 720 px."
         else:
-            msg = "Still images become five-second clips."
+            msg = "Still images become 5s clips. Turbo uses fastest codec."
         self.note.configure(text=msg)
 
     def browse(self):
         if self.cancel is not None:
             return
-        patterns = " ".join("*." + f.lower() for f in sorted(IMAGE_INPUTS | VIDEO_INPUTS))
-        paths = filedialog.askopenfilenames(parent=self.root, title="Add images or videos",
-                                            filetypes=[("Images and videos", patterns), ("All files", "*.*")])
+        patterns = " ".join("*." + f.lower() for f in sorted(ALL_INPUTS))
+        paths = filedialog.askopenfilenames(
+            parent=self.root, title="Add images, videos, or audio",
+            filetypes=[("Supported media", patterns), ("All files", "*.*")],
+        )
         if paths:
             self.add(paths)
 
@@ -503,18 +587,31 @@ class Desk:
         if self.cancel is not None:
             return
         skipped = 0
+        candidates = []
         for value in paths:
-            path = Path(value).resolve()
-            if not path.is_file() or extension(path) not in IMAGE_INPUTS | VIDEO_INPUTS:
+            p = Path(value).resolve()
+            if p.is_dir():
+                for child in sorted(p.rglob("*")):
+                    if child.is_file():
+                        candidates.append(child)
+            else:
+                candidates.append(p)
+        for path in candidates:
+            if not path.is_file() or extension(path) not in ALL_INPUTS:
                 skipped += 1
                 continue
             key = str(path).casefold()
             if key in self.jobs:
                 continue
-            self.jobs[key] = {"path": path, "out": None, "error": None}
-            self.tree.insert("", "end", iid=key, values=(extension(path), path.name, "Ready"))
+            try:
+                size = path.stat().st_size
+            except OSError:
+                skipped += 1
+                continue
+            self.jobs[key] = {"path": path, "size": size, "out": None, "error": None}
+            self.tree.insert("", "end", iid=key, values=(extension(path), path.name, fmt_bytes(size), "Ready"))
         self.refresh()
-        self.status.configure(text=f"{len(self.jobs)} in queue" + (f"  ·  {skipped} unsupported or missing" if skipped else ""))
+        self.status.configure(text=f"{len(self.jobs)} in queue" + (f"  ·  {skipped} unsupported/missing" if skipped else ""))
 
     def refresh(self):
         self.count.configure(text=f"FILE QUEUE  ·  {len(self.jobs)}")
@@ -546,7 +643,7 @@ class Desk:
         self.directory = value
         self.folder_name.configure(text=(value.name or str(value)) if value else "Next to original")
         if value:
-            self.reset.pack(before=self.note, anchor="w", pady=(4, 0))
+            self.reset.pack(before=self.note, anchor="w", pady=(3, 0))
         else:
             self.reset.pack_forget()
 
@@ -573,9 +670,19 @@ class Desk:
             return
         if not self.jobs:
             return
-        fmt, preset, motion, folder = self.fmt.get(), self.preset.get(), self.motion, self.directory
+        fmt = self.fmt.get()
+        preset = self.preset.get()
+        mode = self.current_mode
+        resize = self.resize.get() if mode != "audio" else None
+        rotate = self.rotate.get() if mode != "audio" else None
+        strip_meta = self.strip_var.get()
+        hw_accel = self.hw_var.get()
+        folder = self.directory
+        workers = recommended_workers(len(self.jobs), mode)
+
         self.cancel = stop = threading.Event()
-        for widget in [self.browse_button, self.clear, self.change, self.reset, self.fmt, self.preset, *self.tabs]:
+        for widget in [self.browse_button, self.clear, self.change, self.reset, self.fmt, self.preset,
+                       self.resize, self.rotate, self.strip_chk, self.hw_chk, *self.tabs.values()]:
             widget.configure(state="disabled")
         self.action.configure(text="CANCEL CONVERSION")
         self.dot.configure(fg=SPECTRUM[0])
@@ -583,9 +690,10 @@ class Desk:
         self.last = None
         self.finished = self.failed = self.cancelled = 0
         self.started = time.monotonic()
-        self.status.configure(text=f"Converting {len(self.jobs)} file(s)…")
+        self.status.configure(text=f"Converting {len(self.jobs)} file(s) with {workers} worker(s)…")
         for key, job in self.jobs.items():
             job.update(out=None, error=None)
+            self.tree.set(key, "size", fmt_bytes(job["size"]))
             self.tree.set(key, "status", "Waiting")
 
         def worker(item):
@@ -593,9 +701,12 @@ class Desk:
             try:
                 if stop.is_set():
                     raise Cancelled()
-                self.events.put((key, "Converting", None))
-                output = convert(job["path"], folder or job["path"].parent, fmt, motion, preset, stop,
-                                 lambda p: self.events.put((key, f"{p}%", None)))
+                self.events.put((key, "Running", None))
+                output = convert(
+                    job["path"], folder or job["path"].parent, fmt, mode == "video", preset, stop,
+                    lambda p: self.events.put((key, f"{p}%", None)),
+                    mode=mode, resize=resize, rotate=rotate, strip_meta=strip_meta, hw_accel=hw_accel,
+                )
                 self.events.put((key, "Saved", output))
             except Cancelled:
                 self.events.put((key, "Cancelled", None))
@@ -603,29 +714,36 @@ class Desk:
                 self.events.put((key, "Failed", str(exc)))
 
         def batch():
-            workers = min(3, max(1, (os.cpu_count() or 2)//2)) if not motion and all(extension(j["path"]) in IMAGE_INPUTS for j in self.jobs.values()) else 1
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 list(pool.map(worker, self.jobs.items()))
             self.events.put((None, "Done", None))
+
         threading.Thread(target=batch, daemon=True).start()
-        self.root.after(50, self.poll)
+        self.root.after(25, self.poll)
 
     def poll(self):
         while not self.events.empty():
             key, status, data = self.events.get_nowait()
             if key is None:
-                elapsed = time.monotonic() - self.started
-                msg = f"{self.finished} saved in {elapsed:.1f} s"
+                elapsed = max(0.001, time.monotonic() - self.started)
+                rate = self.finished / elapsed
+                msg = f"{self.finished} saved in {elapsed:.2f} s ({rate:.1f}/s)"
                 if self.failed:
-                    msg += f"  ·  {self.failed} failed. Double-click a failed file for details."
+                    msg += f"  ·  {self.failed} failed (double-click)"
                 if self.cancelled:
                     msg += f"  ·  {self.cancelled} cancelled"
                 self.status.configure(text=msg)
                 self.dot.configure(fg=INK if not self.failed else SPECTRUM[0])
                 self.cancel = None
-                for widget in [self.browse_button, self.clear, self.change, self.reset, *self.tabs]:
+                for widget in [self.browse_button, self.clear, self.change, self.reset,
+                               self.strip_chk, *self.tabs.values()]:
                     widget.configure(state="normal")
                 self.fmt.configure(state="readonly")
+                if self.current_mode != "audio":
+                    self.resize.configure(state="readonly")
+                    self.rotate.configure(state="readonly")
+                if self.current_mode == "video":
+                    self.hw_chk.configure(state="normal")
                 self.presets()
                 self.action.configure(text="CONVERT FILES  →")
                 if self.last:
@@ -636,6 +754,14 @@ class Desk:
             self.tree.set(key, "status", status)
             if status == "Saved":
                 self.jobs[key]["out"] = self.last = data
+                try:
+                    out_size = data.stat().st_size
+                    in_size = self.jobs[key]["size"]
+                    pct = round((out_size - in_size) * 100 / in_size) if in_size > 0 else 0
+                    sign = "+" if pct > 0 else ""
+                    self.tree.set(key, "size", f"{fmt_bytes(out_size)} ({sign}{pct}%)")
+                except OSError:
+                    pass
                 self.finished += 1
                 self.status.configure(text=f"{self.finished} of {len(self.jobs)} saved")
             elif status == "Failed":
@@ -643,14 +769,13 @@ class Desk:
                 self.failed += 1
             elif status == "Cancelled":
                 self.cancelled += 1
-        self.root.after(75, self.poll)
+        self.root.after(30, self.poll)
 
     def close(self):
+        self.closing = True
         if self.cancel is None:
-            self.closing = True
             self.root.destroy()
         else:
-            self.closing = True
             self.cancel.set()
             self.status.configure(text="Finishing cancellation…")
 
